@@ -1,1 +1,363 @@
-This  is for the final model report
+
+Claude Climate Risk Health Prediction Project Report.txt
+100%
+=====================================================================
+PROJECT REPORT: CLIMATE RISK AND HEALTH PREDICTION
+Goes with the notebook: Climate_Risk_Health_Prediction_SIMPLE.ipynb
+=====================================================================
+
+CONTENTS
+ 1. Summary
+ 2. The business problem
+ 3. Research questions
+ 4. About the dataset
+ 5. Methodology: what I did and why
+ 6. The algorithms
+ 7. Experimental results (real numbers)
+ 8. What the results mean
+ 9. Limitations
+10. Conclusions and recommendations
+
+
+1. SUMMARY
+The data has 3,146 records from villages in eastern Uganda (mostly Iganga and Mayuge). Each record has the person's age, gender, zone(rural or peri-urban), place, a date, and the weather around that date (temperature and rain). The last column, "is_climate_sensitive", is 1 or 0.
+
+The job: predict that 1 or 0 from the other columns. Because the answer is a category, this is a CLASSIFICATION problem.
+
+I tried three algorithms (Logistic Regression, Random Forest, Gradient Boosting) and compared them to a dummy baseline that just guesses the most common answer. All three did about the same on data they had never seen (ROC-AUC between 0.82 and 0.84). Gradient Boosting was highest (0.838), but only by a tiny margin.
+
+The biggest finding is not which algorithm won. It is that AGE and the YEAR explain almost everything, and the weather columns add very little.
+
+
+2. THE BUSINESS PROBLEM
+
+What I think the data is:
+ - The column "deathdate" suggests each record is a recorded death
+   from a health surveillance site.
+ - "is_climate_sensitive" most likely says if the cause of death is one
+   that is sensitive to climate (for example illnesses linked to heat,
+   rain, floods or dirty water). I could not confirm this because the
+   label is not explained anywhere.
+
+Why it matters:
+ - Health programmes have limited money, staff and medicine. If we know
+   which groups (age, place, time) are most hit by climate-linked
+   illness, help can go to the right people first.
+ - A model also shows which inputs matter. If weather matters a lot, an
+   early-warning system based on weather forecasts makes sense. If age
+   matters most, targeting young children makes more sense.
+
+
+3. RESEARCH QUESTIONS
+
+RQ1. Can we predict if a record is climate-sensitive from age, gender,
+     zone, place, date and weather?
+RQ2. Which algorithm does best: Logistic Regression, Random Forest or
+     Gradient Boosting?
+RQ3. Which inputs matter most: age and gender, place, time or weather?
+RQ4. Do the new columns we built (feature engineering) help?
+RQ5. Does the share of climate-sensitive records change over the years?
+
+
+4. ABOUT THE DATASET
+
+File: Train (1).csv (about 490 KB)
+Rows: 3,146     Columns: 13
+Missing values: none      Duplicate rows: none
+Dates: 2 October 2007 to 13 December 2022
+Places: 39 different location texts
+
+THE COLUMNS
+ ID                   Unique code for the record. Not used by the model.
+ zone                 Rural (1,972) or Peri_urban (1,174).
+ gender               Male or Female.
+ deathdate            Date of the record.
+ age                  Age in years (0 to 110). The middle value is 3
+                      and the average is 24, so many records are small
+                      children.
+ avg_temperature      Average temperature (about 19 to 27 C).
+ max_temperature      Highest temperature.
+ min_temperature      Lowest temperature.
+ precipitation        Rainfall (0 to 16.6, middle value about 1.0).
+ latitude, longitude  Coordinates of the place.
+ location             Long place text, like "Izimba, Iganga, Uganda".
+ is_climate_sensitive THE TARGET. 1 = yes, 0 = no.
+
+TARGET BALANCE
+ 1 (yes): 2,047 records = 65.1%
+ 0 (no) : 1,099 records = 34.9%
+A model that always says "1" is right 65% of the time. That is the bar every real model must beat. This is why we include a dummy baseline.
+
+WHAT I FOUND WHEN LOOKING AT THE DATA (EDA)
+ - Age is strongly linked to the target (share of 1s):
+     0 to 5 years    83.6%
+     6 to 15 years   62.1%
+     16 to 40 years  52.1%
+     41 to 60 years  46.6%
+     over 60 years   29.6%
+   Small children are far more likely to be climate-sensitive. Older
+   people much less.
+ - Gender: female 67.2%, male 63.2%. A small gap.
+ - Zone: rural 65.7%, peri-urban 64.1%. Almost no gap.
+ - Time: the share of 1s FALLS over the years. About 77 to 80% in 2008
+   to 2010, and about 46 to 54% in 2019 to 2021. The average age of the
+   records also falls a lot after 2018, so time and age are mixed up.
+ - Month: only small changes (about 60% to 69%). No clear pattern.
+ - The three temperature columns are almost the same information
+   (very high correlation).
+ - About 74% of the records are in Iganga.
+
+
+5. METHODOLOGY: WHAT I DID AND WHY
+---------------------------------------------------------------------
+STEP 1. LOAD
+ Read the CSV and look at the first rows, the types and the summary
+ numbers. Why: always know your data before changing it.
+
+STEP 2. CLEAN
+ Checked missing values and duplicates, and changed "deathdate" from
+ text to a real date. The data was already clean, so nothing was
+ removed. Why: dirty data gives wrong models, and the check costs
+ nothing.
+
+STEP 3. LOOK AT THE DATA (EDA)
+ Charts of the target, number columns, target by age / zone / gender /
+ year, and a correlation heatmap. Why: this tells us which new columns
+ to build and warns us about problems.
+
+STEP 4. NEW COLUMNS (FEATURE ENGINEERING)
+ I used plain pandas, one line per new column.
+  - year and month: a model cannot read a date, so we split it into
+    numbers it can use.
+  - rainy_season (1 for March to May and September to November):
+    Uganda has two rainy seasons, so this is more useful than a
+    month number.
+  - temp_range (max minus min temperature): shows how much the
+    temperature swings in a day.
+  - age_group, is_under5, is_elderly: risk does not go up in a straight
+    line with age. Groups help simple models see that.
+  - district: the location text has 39 different values, too many to
+    use directly. We keep only the district name (Iganga, Mayuge,
+    Bugweri, Kaliro, Mbale or Other).
+ Dropped: ID (just a label), deathdate (replaced by year and month),
+ location (replaced by district and the coordinates).
+ Why before the split: each new column uses only its own row, so no
+ information from other rows can leak.
+
+STEP 5. SPLIT INTO TRAIN AND TEST
+ 80% train (2,516 rows), 20% test (630 rows). The test set is hidden
+ until the end for an honest score. "stratify" keeps the same share of
+ 1s in both parts. random_state=42 makes the split the same every run.
+
+STEP 6. PIPELINES
+ A pipeline puts the steps in a row: prepare the data, then the model.
+  - Same steps for training and testing.
+  - No data leakage. For example, the scaler learns only from the
+    training part of each fold.
+  - One object to save at the end.
+ Preparing the data:
+  - Number columns: empty values filled with the median. Then scaled
+    (only for Logistic Regression, because it is sensitive to the size
+    of numbers. Tree models do not need scaling).
+  - Text columns (zone, gender, district, age_group): empty values
+    filled with the most common value, then one-hot encoded (each
+    category becomes a 0/1 column, because models only understand
+    numbers). handle_unknown="ignore" stops a crash if a new category
+    shows up later.
+
+STEP 7. COMPARE THE ALGORITHMS WITH CROSS-VALIDATION
+ The training data is cut into 5 parts. The model trains on 4 and is
+ checked on the 5th. This repeats 5 times and we take the average.
+ Why: one single split can be lucky or unlucky. Five give a fairer
+ score. I used accuracy and ROC-AUC.
+
+STEP 8. TUNING
+ Each algorithm has settings (hyperparameters). GridSearchCV tries
+ every combination from a small list and keeps the best one, using
+ cross-validation on the training data only. The test set is not used.
+
+STEP 9. FINAL TEST
+ Each tuned model predicts the hidden test set. I also compared the
+ train score with the test score (overfitting check), and drew
+ confusion matrices.
+
+STEP 10. SAVE
+ The whole pipeline is saved with joblib (climate_best_model.joblib).
+
+
+6. THE ALGORITHMS
+---------------------------------------------------------------------
+BASELINE (DUMMY)
+ Always guesses the most common answer. If a model cannot beat it, the
+ model is useless.
+
+LOGISTIC REGRESSION
+ Gives each column a weight, adds them up, and turns the total into a
+ probability. Good: fast, simple, easy to explain, hard to overfit.
+ Not so good: it can only draw straight-line boundaries, so it misses
+ complex patterns unless we help with new columns (like age groups).
+ Needs scaled numbers.
+
+RANDOM FOREST
+ Builds many decision trees on random pieces of the data and lets them
+ vote. Good: handles curves and interactions. Not so good: can
+ memorise the training data if the trees are very deep, and is slower.
+
+GRADIENT BOOSTING (HistGradientBoosting)
+ Builds trees one after another. Each new tree focuses on the mistakes
+ of the earlier ones. Good: usually very accurate on table data. Not so
+ good: needs careful settings, or it can overfit.
+
+WHY THESE THREE: a simple linear one, a "voting trees" one and a
+"fix the mistakes" one. Different families make the comparison
+meaningful.
+
+
+7. EXPERIMENTAL RESULTS (REAL NUMBERS FROM THE RUN)
+A. CROSS-VALIDATION ON THE TRAINING DATA, BEFORE TUNING
+
+ Model                  Accuracy   ROC-AUC
+ Baseline (Dummy)       0.651      0.500
+ Logistic Regression    0.736      0.800
+ Random Forest          0.740      0.808
+ Gradient Boosting      0.706      0.790
+
+B. AFTER TUNING (best ROC-AUC in cross-validation) AND THE BEST SETTINGS
+ Logistic Regression    0.803   (C = 0.01)
+ Random Forest          0.813   (100 trees, max depth 10, min leaf 5)
+ Gradient Boosting      0.812   (learning rate 0.05, max depth 3,
+                                 100 rounds)
+
+C. FINAL SCORES ON THE HIDDEN TEST SET (630 rows)
+
+ Model                  Accuracy  Precision  Recall   F1      ROC-AUC
+ Logistic Regression    0.771     0.785      0.893    0.836   0.832
+ Random Forest          0.735     0.765      0.856    0.808   0.823
+ Gradient Boosting      0.752     0.777      0.868    0.820   0.838
+
+D. OVERFITTING CHECK (ROC-AUC)
+ Model                  Train    Test
+ Logistic Regression    0.809    0.832
+ Random Forest          0.934    0.823
+ Gradient Boosting      0.864    0.838
+ Random Forest learns the training data much better than the test data
+ (0.93 vs 0.82). That is a clear sign of overfitting. Logistic
+ Regression has almost no gap.
+
+E. CONFUSION MATRICES ON THE TEST SET
+   (rows = real answer, columns = predicted answer)
+                            Predicted 0   Predicted 1
+ Logistic Regression
+   Real 0 (not sensitive)       120           100
+   Real 1 (sensitive)            44           366
+ Random Forest
+   Real 0                       112           108
+   Real 1                        59           351
+ Gradient Boosting
+   Real 0                       118           102
+   Real 1                        54           356
+
+F. REPORT FOR THE BEST MODEL (Gradient Boosting, by test ROC-AUC)
+   Class 0: precision 0.69, recall 0.54
+   Class 1: precision 0.78, recall 0.87
+   Overall accuracy: 0.75
+
+G. WHAT MATTERS MOST (drop in ROC-AUC when the column is shuffled)
+   age              0.290   (by far the biggest)
+   year             0.094
+   temp_range       0.005
+   gender           0.004
+   max_temperature  0.003
+   avg_temperature  0.002
+   precipitation    0.001
+   all other columns  about zero
+
+
+8. WHAT THE RESULTS MEAN
+---------------------------------------------------------------------
+ANSWERS TO THE RESEARCH QUESTIONS
+ RQ1 (can we predict it?): Yes, fairly well. A ROC-AUC of about 0.83
+     means that if you pick one climate-sensitive record and one that
+     is not, the model ranks the right one higher about 83% of the
+     time. Good, but not perfect.
+ RQ2 (which algorithm?): No clear winner. The test ROC-AUCs are 0.832,
+     0.823 and 0.838. That gap is small compared with the normal
+     up-and-down between folds (about 0.02), and the test set has only
+     630 rows. Gradient Boosting is first on paper. Logistic
+     Regression is nearly as good, is simpler, easier to explain, and
+     does not overfit. Random Forest overfits the most here. In real
+     work I would pick by need: Logistic Regression if I must explain
+     it, Gradient Boosting for the last bit of accuracy.
+ RQ3 (what matters?): Age first, then year. Weather barely matters.
+ RQ4 (did new columns help?): They helped the simple model most
+     (age groups and year let a straight-line model see non-straight
+     patterns). The weather-based new columns (temp_range, rainy_season)
+     added almost nothing.
+ RQ5 (change over time?): Yes. The share of 1s falls from about 77 to
+     80% in 2008 to 2010 to about 46 to 54% in 2019 to 2021.
+
+THE SURPRISE: WEATHER DOES NOT MATTER MUCH
+ For a "climate" project this is an honest and important result. Some
+ possible reasons:
+  - Weather values are summaries for an area and a date. Many records
+    share the same weather values, so there is little variety.
+  - Climate often affects health slowly (a wet season, then more
+    mosquitoes, then illness weeks later). One day of weather does not
+    show that.
+  - The label may simply depend mostly on age.
+ So I should NOT say "weather causes this". The data only says that
+ weather on the record date adds little beyond age and year.
+
+THE WEAK SPOT: CLASS 0
+ The models find the 1s well (recall about 0.87) but the 0s badly
+ (recall about 0.54). Around 100 of 220 real "not sensitive" records
+ are wrongly called sensitive. If that mistake is costly, the cut-off
+ (0.5 by default) should be changed.
+
+
+---------------------------------------------------------------------
+9. LIMITATIONS
+---------------------------------------------------------------------
+ 1. The label is not explained. The project description was empty, so
+    "climate sensitive" is my best guess.
+ 2. Small data: 3,146 rows (630 for testing). Scores can move by a
+    point or two with a different split. In fact, this notebook gave
+    slightly different numbers from my first version.
+ 3. Age and time are mixed together. The average age falls a lot after
+    2018 and the share of 1s falls too. The model cannot say if the
+    time trend is real or just caused by the changing ages.
+ 4. Only one kind of record. Every row has the outcome. We cannot
+    compare with people who did not have it, so we say nothing about
+    risk in the whole population.
+ 5. Weather is rough. It is not each person's own exposure, and delayed
+    effects (weeks later) are not captured.
+ 6. Narrow place. About 74% of records are from one district, so the
+    model may not work in other regions.
+ 7. Random split, not time split. A real forecast would train on older
+    years and test on newer ones. That is harder and the score would
+    probably be lower.
+ 8. The 0.5 cut-off was not tuned for any real cost.
+ 9. Permutation importance gives credit to the original columns only.
+    It also splits credit between similar columns (the three
+    temperature columns), so each can look smaller than it really is.
+10. Correlation is not cause. Nothing here proves that climate causes
+    the outcome.
+
+
+---------------------------------------------------------------------
+10. CONCLUSIONS AND RECOMMENDATIONS
+---------------------------------------------------------------------
+ - A simple, clean pipeline with a few new columns reaches about 0.83
+   ROC-AUC and about 75% accuracy, well above the 65% baseline.
+ - Age and year explain most of the prediction. Weather adds very
+   little on its own.
+ - The three algorithms are close. Choose by need (explain or accuracy).
+ - Random Forest overfits, so its settings should be tightened if you
+   want to use it.
+ - For planning, the data supports focusing on young children (83.6% of
+   under-5 records are climate-sensitive).
+ - Before using this for real decisions: confirm what the label means,
+   and test with a split by time.
+
+
+-
